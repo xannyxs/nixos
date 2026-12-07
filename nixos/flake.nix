@@ -25,7 +25,7 @@
       pkgs = nixpkgs.legacyPackages.${system}.extend self.overlays.default;
     in
     {
-      overlays.default = import ./pkgs;
+      overlays.default = import ./my-packages.nix;
 
       packages.${system} = {
         inherit (pkgs)
@@ -41,7 +41,7 @@
       nixosConfigurations.saturn = nixpkgs.lib.nixosSystem {
         inherit system;
         specialArgs = { inherit inputs; };
-        modules = [ ./hosts/saturn ];
+        modules = [ ./configuration.nix ];
       };
     };
 }
