@@ -38,6 +38,27 @@
 
       formatter.${system} = pkgs.nixfmt-tree;
 
+      # Dev shell with the same tools as the `agent` sandbox (dev-tools.nix).
+      # From anywhere:  nix develop github:xannyxs/nixos?dir=nixos
+      devShells = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
+        system:
+        let
+          pkgs = import nixpkgs {
+            inherit system;
+            config.allowUnfree = true; # for claude-code
+          };
+        in
+        {
+          default = pkgs.mkShell {
+            packages = import ./dev-tools.nix pkgs;
+            JAVA_HOME = "${pkgs.jdk21_headless}";
+            shellHook = ''
+              echo "dev shell: node $(node --version) · pnpm $(pnpm --version) · java ${pkgs.jdk21_headless.version}"
+            '';
+          };
+        }
+      );
+
       nixosConfigurations.saturn = nixpkgs.lib.nixosSystem {
         inherit system;
         specialArgs = { inherit inputs; };

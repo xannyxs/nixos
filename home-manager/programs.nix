@@ -19,7 +19,6 @@
     tree
 
     # Browsers
-    brave
     librewolf
     tor-browser
 

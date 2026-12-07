@@ -7,6 +7,7 @@
 #   desktop.nix       XFCE, login screen, fonts, screen colour, st terminal
 #   apps.nix          java, steam/games, VMs and docker
 #   ai.nix            local LLMs (llama-swap) and text-to-speech
+#   sandbox.nix       sandbox for AI coding agents (command: agent)
 #   my-packages.nix   packages I build myself (not in nixpkgs)
 { inputs, pkgs, ... }:
 
@@ -22,6 +23,7 @@
     ./desktop.nix
     ./apps.nix
     ./ai.nix
+    ./sandbox.nix
   ];
 
   networking.hostName = "saturn";
