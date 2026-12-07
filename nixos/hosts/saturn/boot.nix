@@ -1,9 +1,7 @@
 { pkgs, lib, ... }:
 
 {
-  # Secure Boot
   boot.loader.systemd-boot.enable = lib.mkForce false;
-  boot.initrd.systemd.enable = true;
   boot.lanzaboote.configurationLimit = 8;
 
   boot.lanzaboote = {

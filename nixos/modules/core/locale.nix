@@ -1,7 +1,7 @@
 { pkgs, ... }:
 
 {
-  time.timeZone = "Europe/Paris";
+  services.automatic-timezoned.enable = true;
   services.timesyncd.enable = true;
 
   services.xserver = {

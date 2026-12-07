@@ -65,6 +65,7 @@
   environment.systemPackages = with pkgs; [
     apparmor-utils
     policycoreutils
+    sops
   ];
 
   environment.defaultPackages = [ ];

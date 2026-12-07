@@ -12,6 +12,7 @@
       enable32Bit = true;
       extraPackages = [
         rocmPackages.clr
+        rocmPackages.clr.icd
         mesa
       ];
     };
