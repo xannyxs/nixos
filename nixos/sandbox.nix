@@ -13,6 +13,11 @@
 #     outside: the agent can reach e.g. a Node server you run on
 #     localhost:3000, and you can open servers it starts in your browser.
 #     (This also means it can reach every other local service.)
+#   - it can use your X11 display, so the clipboard works both ways:
+#     paste screenshots/text from the browser into Claude (Ctrl+V) and copy
+#     out again. Trade-off: any X11 client can read every window, the
+#     clipboard and keystrokes, and send input. Opt out per run with
+#     AGENT_NO_X11=1 agent claude
 #
 # Use (from a project folder):
 #   agent           open a shell in the sandbox, in this folder
@@ -41,6 +46,7 @@ let
         gnutar
         gzip
         unzip
+        xclip # clipboard access (Claude Code uses it to paste images)
       ]);
   };
 
@@ -65,6 +71,20 @@ let
 
       agent_home="''${XDG_DATA_HOME:-$HOME/.local/share}/agent-home"
       mkdir -p "$agent_home"
+
+      # X11 display, for the clipboard. Only for a local display (":0").
+      x11=()
+      if [ -z "''${AGENT_NO_X11:-}" ] && [[ "''${DISPLAY:-}" == :* ]]; then
+        n="''${DISPLAY#:}"
+        n="''${n%%.*}"
+        if [ -S "/tmp/.X11-unix/X$n" ]; then
+          x11+=(--ro-bind "/tmp/.X11-unix/X$n" "/tmp/.X11-unix/X$n" --setenv DISPLAY "$DISPLAY")
+          xauth="''${XAUTHORITY:-$HOME/.Xauthority}"
+          if [ -f "$xauth" ]; then
+            x11+=(--ro-bind "$xauth" /tmp/.Xauthority --setenv XAUTHORITY /tmp/.Xauthority)
+          fi
+        fi
+      fi
 
       exec bwrap \
         --unshare-all \
@@ -96,6 +116,7 @@ let
         --setenv NIX_LD_LIBRARY_PATH "''${NIX_LD_LIBRARY_PATH:-}" \
         --setenv DISABLE_AUTOUPDATER 1 \
         --setenv PS1 '[agent \W]\$ ' \
+        "''${x11[@]}" \
         "$@"
     '';
   };

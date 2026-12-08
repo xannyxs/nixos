@@ -12,6 +12,11 @@
       };
     };
 
+    microvm = {
+      url = "github:microvm-nix/microvm.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     st-src = {
       url = "git+https://codeberg.org/xannyx/st.git?ref=master";
       flake = false;
