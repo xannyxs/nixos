@@ -498,6 +498,11 @@ let
       # -c: mount the open folder itself, don't turn the fd back into a path.
       mount -c --bind -o nosuid,nodev /proc/self/fd/3 "$run/project"
       mount -c --bind -o nosuid,nodev /proc/self/fd/4 "$run/home"
+      # Mounts are shared by default: without this, the read-only .git below
+      # would also be mounted on the real project, outside the VM. As slaves
+      # they still see changes from outside, but send none back.
+      mount --make-slave "$run/project"
+      mount --make-slave "$run/home"
       # Read-only .git, never through a symlink (that could point anywhere).
       exec 5<"$run/project/."
       python3 -I ${roGit} 5

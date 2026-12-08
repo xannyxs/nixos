@@ -48,6 +48,6 @@
     nssmdns4 = true;
     # Don't answer mDNS on every network; don't advertise this laptop.
     openFirewall = false;
-    publish.enable = false;
+    settings.publish."disable-publishing" = true;
   };
 }
