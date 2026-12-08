@@ -1,8 +1,12 @@
 # Isolated dev environment: a small NixOS virtual machine (microvm.nix + QEMU).
 # Node, Java, Claude Code etc. run inside the VM, with their own kernel and
 # network. It still feels like working locally:
-#   - ~/Documents/ideaProjects is shared into the VM at the same path, so you
-#     edit with your normal editor and git, and run things in the VM.
+#   - the VM sees ONE project: the folder you run `dev` in (or the root of its
+#     git repo), at the same path as here. You edit with your normal editor and
+#     git, and run things in the VM. Other projects are not visible.
+#   - each project gets its own home folder in the VM, so caches, shell
+#     history or anything a project leaves behind don't carry over to the
+#     next one. (Stored in ~/.local/share/dev-vm/homes.)
 #   - any port a program in the VM listens on (1024 and up) shows up on
 #     localhost here automatically, e.g. a Node server on :3000 opens at
 #     http://localhost:3000 in your browser. (Skipped if the port is already
@@ -11,25 +15,27 @@
 #     copy out again. Done by a clipboard-only bridge, the VM gets no access
 #     to your screen or keyboard.
 #
-# The VM CANNOT see: the rest of your home folder, your SSH keys, browser,
-# local services on this computer (localhost), your LAN or tailscale. It can
-# reach the internet. Inside, you are a normal user without sudo.
-# Note: while the VM runs, programs in it can read your clipboard.
+# The VM CANNOT see: other projects, the rest of your home folder, your SSH
+# keys, browser, local services on this computer (localhost), your LAN or
+# tailscale. It can reach the internet. Inside, you are a normal user without
+# sudo. Note: while the VM runs, programs in it can read your clipboard.
 #
-# Use (from a folder under ~/Documents/ideaProjects):
+# Use (from a project folder; not your home folder or hidden folders in it):
 #   dev             open a shell in the VM, in this folder
 #   dev claude      start Claude Code in the VM, in this folder
 #   dev <command>   run any command in the VM, in this folder
 #   dev stop        shut the VM down (frees its memory)
+# More windows on the same project: just run `dev` again. Running `dev` in a
+# different project asks to restart the VM for that project.
 #
-# VM disk (home folder in the VM: Claude login, caches, ...) and SSH keys live
-# in /var/lib/microvms/dev and ~/.local/share/dev-vm.
+# Claude login: by default once per project (each has its own home). To log
+# in once for all projects: run `claude setup-token` (anywhere) and save the
+# token in ~/.local/share/dev-vm/claude-token.
 { inputs, pkgs, ... }:
 
 let
   user = "xannyx";
   home = "/home/${user}";
-  projects = "${home}/Documents/ideaProjects";
   sshPort = 2222; # VM's ssh, on this computer's localhost only
 
   # ── Clipboard bridge ────────────────────────────────────────
@@ -181,35 +187,50 @@ let
       openssh
       coreutils
       systemd
+      git
     ];
     text = ''
       ${sshSetup}
+      meta=/run/dev-vm/meta
+
+      stop_vm() {
+        systemctl --user stop dev-vm-link.service 2>/dev/null || true
+        systemctl stop microvm@dev.service
+        # Unshare projects (normally stopped together with the VM already)
+        systemctl list-units --plain --no-legend --state=active 'dev-vm-project@*' |
+          while read -r u _; do systemctl stop "$u"; done
+      }
 
       if [ "''${1:-}" = stop ]; then
-        systemctl --user stop dev-vm-link.service || true
-        exec systemctl stop microvm@dev.service
+        stop_vm
+        exit 0
       fi
 
       dir="$(pwd -P)"
-      case "$dir/" in
-        "${projects}/"*) ;;
-        *)
-          echo "dev: only folders under ${projects} are shared with the VM." >&2
-          exit 1
-          ;;
-      esac
+      project="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo "$dir")"
+      project="$(realpath "$project")"
+      unit="dev-vm-project@$(systemd-escape --path "$project").service"
 
       # First run: make a key to log in to the VM with.
       if [ ! -f "$state/id_ed25519" ]; then
-        mkdir -p "$state/authorized"
         ssh-keygen -q -t ed25519 -N "" -C dev-vm -f "$state/id_ed25519"
-        cp "$state/id_ed25519.pub" "$state/authorized/authorized_keys"
-        chmod 700 "$state/authorized"
-        chmod 600 "$state/authorized/authorized_keys"
+      fi
+
+      current="$(cat "$meta/project" 2>/dev/null || true)"
+      if systemctl is-active --quiet microvm@dev.service && [ "$current" != "$project" ]; then
+        echo "dev: the VM is running for ''${current:-another project}." >&2
+        read -rp "Restart it for $project? Open dev sessions there will close. [y/N] " answer
+        case "$answer" in [yY]*) ;; *) exit 1 ;; esac
+        stop_vm
       fi
 
       if ! systemctl is-active --quiet microvm@dev.service; then
-        echo "dev: starting the VM..." >&2
+        stop_vm 2>/dev/null || true # leftovers from a crashed VM
+        systemctl start "$unit" || {
+          echo "dev: could not share $project, see: journalctl -u '$unit'" >&2
+          exit 1
+        }
+        echo "dev: starting the VM for $project..." >&2
         systemctl start microvm@dev.service
       fi
       for i in $(seq 120); do
@@ -229,13 +250,60 @@ let
         sleep 0.2
       done
 
+      env_opts=()
+      if [ -s "$state/claude-token" ]; then
+        CLAUDE_CODE_OAUTH_TOKEN="$(cat "$state/claude-token")"
+        export CLAUDE_CODE_OAUTH_TOKEN
+        env_opts=(-o SendEnv=CLAUDE_CODE_OAUTH_TOKEN)
+      fi
+
       cmd="bash -l"
       if [ "$#" -gt 0 ]; then
         cmd="$(printf '%q ' "$@")"
       fi
-      exec ssh "''${ssh_opts[@]}" -t -o ControlPath=none \
+      exec ssh "''${ssh_opts[@]}" "''${env_opts[@]}" -t -o ControlPath=none \
         -o SetEnv="TERM=''${TERM:-xterm-256color} COLORTERM=''${COLORTERM:-}" \
-        "$target" "cd $(printf '%q' "$dir") && exec $cmd"
+        "$target" "{ cd $(printf '%q' "$dir") || cd /project; } 2>/dev/null; exec $cmd"
+    '';
+  };
+
+  # Runs as root (dev-vm-project@.service): before the VM starts, bind-mounts
+  # the project and its own VM home folder into /run/dev-vm, which is what
+  # the VM gets to see.
+  projectHelper = pkgs.writeShellApplication {
+    name = "dev-vm-project";
+    runtimeInputs = with pkgs; [
+      coreutils
+      util-linux
+      systemd
+    ];
+    text = ''
+      action="$1" path="$2"
+      run=/run/dev-vm
+
+      for m in "$run/project" "$run/home"; do
+        if mountpoint -q "$m"; then umount -l "$m"; fi
+      done
+      rm -f "$run/meta/project" "$run/meta/authorized_keys"
+      [ "$action" = remove ] && exit 0
+
+      refuse() { echo "dev-vm-project: refusing to share $path: $1" >&2; exit 1; }
+      [ -d "$path" ] && [ ! -L "$path" ] || refuse "not a folder"
+      [ "$(realpath -e "$path")" = "$path" ] || refuse "path goes through a symlink"
+      [ "$(stat -c %u "$path")" = "$(id -u ${user})" ] || refuse "not owned by ${user}"
+      if [[ "${home}/" == "''${path%/}/"* ]]; then refuse "that would expose your whole home folder"; fi
+      case "$path/" in "${home}/."*) refuse "hidden folders in your home (keys, configs) stay private" ;; esac
+
+      state="${home}/.local/share/dev-vm"
+      vmhome="$state/homes/$(systemd-escape --path "$path")"
+      install -d -o ${user} -g users -m 700 "$state/homes" "$vmhome"
+
+      mount --bind "$path" "$run/project"
+      mount -o remount,bind,nosuid,nodev "$run/project"
+      mount --bind "$vmhome" "$run/home"
+      mount -o remount,bind,nosuid,nodev "$run/home"
+      printf '%s\n' "$path" >"$run/meta/project"
+      install -m 644 "$state/id_ed25519.pub" "$run/meta/authorized_keys"
     '';
   };
 in
@@ -247,9 +315,25 @@ in
 
   systemd.tmpfiles.rules = [
     "d ${home}/.local/share/dev-vm 0700 ${user} users -"
-    "d ${home}/.local/share/dev-vm/authorized 0700 ${user} users -"
-    "d ${projects} 0755 ${user} users -"
+    "d /run/dev-vm 0755 root root -"
+    "d /run/dev-vm/project 0755 root root -"
+    "d /run/dev-vm/home 0755 root root -"
+    "d /run/dev-vm/meta 0755 root root -"
   ];
+
+  # Shares one project (%f) with the VM. Started by `dev` before the VM,
+  # stops (unshares) together with it.
+  systemd.services."dev-vm-project@" = {
+    description = "Share %f with the dev VM";
+    before = [ "microvm@dev.service" ];
+    partOf = [ "microvm@dev.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${projectHelper}/bin/dev-vm-project add %f";
+      ExecStop = "${projectHelper}/bin/dev-vm-project remove %f";
+    };
+  };
 
   systemd.user.services.dev-vm-link = {
     description = "Clipboard bridge and localhost forwards for the dev VM";
@@ -257,12 +341,13 @@ in
     serviceConfig.ExecStart = "${link}/bin/dev-vm-link";
   };
 
-  # Let me start/stop the VM without a password.
+  # Let me start/stop the VM and project shares without a password.
   security.polkit.enable = true;
   security.polkit.extraConfig = ''
     polkit.addRule(function (action, subject) {
+      var unit = action.lookup("unit") || "";
       if (action.id == "org.freedesktop.systemd1.manage-units" &&
-          action.lookup("unit") == "microvm@dev.service" &&
+          (unit == "microvm@dev.service" || /^dev-vm-project@[^\/]+\.service$/.test(unit)) &&
           subject.user == "${user}" &&
           ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {
         return polkit.Result.YES;
@@ -309,26 +394,32 @@ in
               readOnly = true;
             }
             {
-              tag = "projects";
+              # The current project (bind-mounted there by dev-vm-project@)
+              tag = "project";
               proto = "virtiofs";
-              source = projects;
-              mountPoint = projects;
+              source = "/run/dev-vm/project";
+              mountPoint = "/project";
             }
             {
-              tag = "ssh-keys";
+              # This project's own home folder
+              tag = "home";
               proto = "virtiofs";
-              source = "${home}/.local/share/dev-vm/authorized";
-              mountPoint = "/etc/ssh/authorized";
+              source = "/run/dev-vm/home";
+              mountPoint = home;
+            }
+            {
+              # Project path + ssh key, written by dev-vm-project@ (root)
+              tag = "meta";
+              proto = "virtiofs";
+              source = "/run/dev-vm/meta";
+              mountPoint = "/etc/dev-vm";
               readOnly = true;
             }
           ];
 
+          # System state (ssh host key, logs); shared by all projects, but
+          # not writable for the user in the VM.
           volumes = [
-            {
-              image = "home.img";
-              mountPoint = "/home";
-              size = 22 * 1024;
-            }
             {
               image = "var.img";
               mountPoint = "/var";
@@ -337,8 +428,37 @@ in
           ];
         };
         # Mount these before users' home folders get created.
-        fileSystems."/home".neededForBoot = true;
+        fileSystems.${home}.neededForBoot = true;
         fileSystems."/var".neededForBoot = true;
+        # /var/tmp is the one place in /var the user can write: clear it on
+        # boot, so nothing carries over between projects.
+        systemd.tmpfiles.rules = [ "D! /var/tmp 1777 root root -" ];
+
+        # Show the project at the same path as on the host.
+        systemd.services.dev-vm-project = {
+          description = "Mount the project at its own path";
+          wantedBy = [ "multi-user.target" ];
+          after = [ "local-fs.target" ];
+          before = [ "sshd.service" ];
+          path = [
+            pkgs.coreutils
+            pkgs.util-linux
+          ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          script = ''
+            p="$(cat /etc/dev-vm/project 2>/dev/null || true)"
+            case "$p" in
+              "" | *..* | /nix* | /etc* | /run* | /proc* | /sys* | /dev* | /var* | /usr* | /bin* | /boot* | /root* | /project*) exit 0 ;;
+              /*) ;;
+              *) exit 0 ;;
+            esac
+            mkdir -p "$p"
+            mount --bind /project "$p"
+          '';
+        };
 
         users.users.${user} = {
           isNormalUser = true;
@@ -365,7 +485,7 @@ in
               type = "ed25519";
             }
           ];
-          authorizedKeysFiles = lib.mkForce [ "/etc/ssh/authorized/authorized_keys" ];
+          authorizedKeysFiles = lib.mkForce [ "/etc/dev-vm/authorized_keys" ];
           settings = {
             PasswordAuthentication = false;
             KbdInteractiveAuthentication = false;
@@ -375,6 +495,7 @@ in
             AcceptEnv = [
               "TERM"
               "COLORTERM"
+              "CLAUDE_CODE_OAUTH_TOKEN"
             ];
           };
         };
