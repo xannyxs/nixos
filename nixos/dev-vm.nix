@@ -269,7 +269,12 @@ let
 
       stop_vm() {
         systemctl --user stop "dev-vm-link@$1.service" 2>/dev/null || true
-        systemctl thaw "microvm@$1.service" 2>/dev/null || true
+        # Only thaw a running VM: on a stopped (unloaded) one, systemd asks
+        # polkit without the unit name, so the rule below can't allow it and
+        # you'd get a password prompt for nothing.
+        if vm_active "$1"; then
+          systemctl thaw "microvm@$1.service" 2>/dev/null || true
+        fi
         systemctl stop "microvm@$1.service"
         # Unshare the project (normally stopped together with the VM already)
         systemctl list-units --plain --no-legend --state=active "dev-vm-project-$1@*" |
