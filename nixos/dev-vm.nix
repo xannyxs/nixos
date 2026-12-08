@@ -401,12 +401,15 @@ let
     '';
   };
 
-  # Used by projectHelper (as root): bind-mounts the project's .git (a folder,
-  # or a file for worktrees/submodules) read-only on top of itself. .git is
-  # opened without following symlinks and both ends of the mount are that open
-  # file, so the user swapping in a symlink can't redirect the mount elsewhere
-  # (`mount` itself would look the target path up again and follow it).
-  roGit = pkgs.writeText "dev-vm-ro-git.py" ''
+  # Used by projectHelper (as root). Mounts through open file handles, so no
+  # path in ${user}'s home is looked up again (and maybe swapped for a symlink)
+  # between checking it and mounting it; `mount` would look paths up again.
+  # Each mount is a private copy: mounts are shared by default, and otherwise
+  # the read-only .git would also be mounted on the real project outside the VM.
+  #   bind FD TARGET   mount the folder open on FD (nosuid,nodev) at TARGET
+  #   ro-git DIRFD     mount DIRFD's .git (folder, or file for worktrees and
+  #                    submodules) read-only on itself; never via a symlink
+  devMount = pkgs.writeText "dev-vm-mount.py" ''
     import ctypes, os, stat, sys
 
     libc = ctypes.CDLL(None, use_errno=True)
@@ -414,6 +417,7 @@ let
     OPEN_TREE_CLONE, AT_EMPTY_PATH = 1, 0x1000
     MOVE_MOUNT_F_EMPTY_PATH, MOVE_MOUNT_T_EMPTY_PATH = 0x4, 0x40
     MOUNT_ATTR_RDONLY, MOUNT_ATTR_NOSUID, MOUNT_ATTR_NODEV = 0x1, 0x2, 0x4
+    MS_PRIVATE = 1 << 18
 
 
     class MountAttr(ctypes.Structure):
@@ -423,22 +427,37 @@ let
     def call(what, *args):
         r = libc.syscall(*args)
         if r < 0:
-            sys.exit(f"dev-vm-ro-git: {what}: {os.strerror(ctypes.get_errno())}")
+            sys.exit(f"dev-vm-mount: {what}: {os.strerror(ctypes.get_errno())}")
         return r
 
 
-    try:
-        g = os.open(".git", os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=int(sys.argv[1]))
-    except FileNotFoundError:
-        sys.exit(0)
-    mode = os.fstat(g).st_mode
-    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
-        print("dev-vm-ro-git: .git is not a folder or file, leaving it out", file=sys.stderr)
-        sys.exit(0)
-    tree = call("open_tree", SYS_open_tree, g, b"", OPEN_TREE_CLONE | os.O_CLOEXEC | AT_EMPTY_PATH)
-    attr = MountAttr(MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV, 0, 0, 0)
-    call("mount_setattr", SYS_mount_setattr, tree, b"", AT_EMPTY_PATH, ctypes.byref(attr), ctypes.sizeof(attr))
-    call("move_mount", SYS_move_mount, tree, b"", g, b"", MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH)
+    def clone(fd, attrs):
+        # A detached copy of the folder/file open on fd. Made private, so it leaves
+        # the original's propagation group: mounts on it never reach the original.
+        tree = call("open_tree", SYS_open_tree, fd, b"", OPEN_TREE_CLONE | os.O_CLOEXEC | AT_EMPTY_PATH)
+        a = MountAttr(attrs, 0, MS_PRIVATE, 0)
+        call("mount_setattr", SYS_mount_setattr, tree, b"", AT_EMPTY_PATH, ctypes.byref(a), ctypes.sizeof(a))
+        return tree
+
+
+    if sys.argv[1] == "bind":
+        # bind FD TARGET: mount the folder open on FD (nosuid,nodev) at TARGET.
+        tree = clone(int(sys.argv[2]), MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
+        call("move_mount", SYS_move_mount, tree, b"", -100, sys.argv[3].encode(), MOVE_MOUNT_F_EMPTY_PATH)
+    elif sys.argv[1] == "ro-git":
+        # ro-git DIRFD: mount DIRFD's .git read-only on top of itself.
+        try:
+            g = os.open(".git", os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=int(sys.argv[2]))
+        except FileNotFoundError:
+            sys.exit(0)
+        mode = os.fstat(g).st_mode
+        if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+            print("dev-vm-mount: .git is not a folder or file, leaving it out", file=sys.stderr)
+            sys.exit(0)
+        tree = clone(g, MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV)
+        call("move_mount", SYS_move_mount, tree, b"", g, b"", MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH)
+    else:
+        sys.exit("usage: dev-vm-mount bind FD TARGET | ro-git DIRFD")
   '';
 
   # Runs as root (dev-vm-project-devN@.service): before VM devN starts,
@@ -450,7 +469,7 @@ let
   # swapped for a symlink in between checking and using it:
   #  - files and folders there are read/created as ${user} (asuser), not root;
   #  - folders are opened first, then checked and mounted through that open
-  #    handle (/proc/self/fd/N), so what was checked is what gets mounted.
+  #    handle (devMount), so what was checked is what gets mounted.
   projectHelper = pkgs.writeShellApplication {
     name = "dev-vm-project";
     runtimeInputs = with pkgs; [
@@ -495,17 +514,11 @@ let
 
       open_dir "$path" 3
       open_dir "$vmhome" 4
-      # -c: mount the open folder itself, don't turn the fd back into a path.
-      mount -c --bind -o nosuid,nodev /proc/self/fd/3 "$run/project"
-      mount -c --bind -o nosuid,nodev /proc/self/fd/4 "$run/home"
-      # Mounts are shared by default: without this, the read-only .git below
-      # would also be mounted on the real project, outside the VM. As slaves
-      # they still see changes from outside, but send none back.
-      mount --make-slave "$run/project"
-      mount --make-slave "$run/home"
+      python3 -I ${devMount} bind 3 "$run/project"
+      python3 -I ${devMount} bind 4 "$run/home"
       # Read-only .git, never through a symlink (that could point anywhere).
       exec 5<"$run/project/."
-      python3 -I ${roGit} 5
+      python3 -I ${devMount} ro-git 5
       exec 3<&- 4<&- 5<&-
 
       printf '%s\n' "$path" >"$run/meta/project"
