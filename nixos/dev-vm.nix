@@ -29,11 +29,10 @@
 #   dev stop        shut this project's VM down (frees its memory)
 #   dev stop all    shut all dev VMs down
 #   dev list        show which VMs run, and for which project
-# More windows on the same project: just run `dev` again. When no `dev`
-# session has been open for `pauseAfter` seconds, the VM is paused (frozen:
-# no CPU use, keeps its memory and state, programs in it stop until resumed,
-# so e.g. a dev server stops answering). The next `dev` there resumes it
-# instantly. It shuts down on `dev stop` (or when this computer shuts down).
+# More windows on the same project: just run `dev` again. A VM keeps running
+# after you close its last `dev` session (e.g. a dev server keeps answering),
+# until `dev stop` (or until this computer shuts down). Optionally it can
+# pause when idle instead, see `pauseAfter`.
 #
 # Claude login: by default once per project (each has its own home). To log
 # in once for all projects: run `claude setup-token` (anywhere) and save the
@@ -59,8 +58,9 @@ let
     sshPort = sshBasePort - 1 + i;
   }) (lib.range 1 vmCount);
   vmNames = map (v: v.name) vms;
-  # Pause a VM after this many seconds without a `dev` session (0: never).
-  pauseAfter = 30;
+  # Pause (freeze) a VM after this many seconds without a `dev` session; the
+  # next `dev` there resumes it. 0: never, VMs keep running until `dev stop`.
+  pauseAfter = 0;
 
   # ── Clipboard bridge ────────────────────────────────────────
   # Host side: answers one request per connection on a unix socket, which ssh
