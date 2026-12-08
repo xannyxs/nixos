@@ -401,15 +401,63 @@ let
     '';
   };
 
+  # Used by projectHelper (as root): bind-mounts the project's .git (a folder,
+  # or a file for worktrees/submodules) read-only on top of itself. .git is
+  # opened without following symlinks and both ends of the mount are that open
+  # file, so the user swapping in a symlink can't redirect the mount elsewhere
+  # (`mount` itself would look the target path up again and follow it).
+  roGit = pkgs.writeText "dev-vm-ro-git.py" ''
+    import ctypes, os, stat, sys
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    SYS_open_tree, SYS_move_mount, SYS_mount_setattr = 428, 429, 442  # x86_64
+    OPEN_TREE_CLONE, AT_EMPTY_PATH = 1, 0x1000
+    MOVE_MOUNT_F_EMPTY_PATH, MOVE_MOUNT_T_EMPTY_PATH = 0x4, 0x40
+    MOUNT_ATTR_RDONLY, MOUNT_ATTR_NOSUID, MOUNT_ATTR_NODEV = 0x1, 0x2, 0x4
+
+
+    class MountAttr(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_uint64) for n in ("set", "clr", "prop", "userns")]
+
+
+    def call(what, *args):
+        r = libc.syscall(*args)
+        if r < 0:
+            sys.exit(f"dev-vm-ro-git: {what}: {os.strerror(ctypes.get_errno())}")
+        return r
+
+
+    try:
+        g = os.open(".git", os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=int(sys.argv[1]))
+    except FileNotFoundError:
+        sys.exit(0)
+    mode = os.fstat(g).st_mode
+    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+        print("dev-vm-ro-git: .git is not a folder or file, leaving it out", file=sys.stderr)
+        sys.exit(0)
+    tree = call("open_tree", SYS_open_tree, g, b"", OPEN_TREE_CLONE | os.O_CLOEXEC | AT_EMPTY_PATH)
+    attr = MountAttr(MOUNT_ATTR_RDONLY | MOUNT_ATTR_NOSUID | MOUNT_ATTR_NODEV, 0, 0, 0)
+    call("mount_setattr", SYS_mount_setattr, tree, b"", AT_EMPTY_PATH, ctypes.byref(attr), ctypes.sizeof(attr))
+    call("move_mount", SYS_move_mount, tree, b"", g, b"", MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH)
+  '';
+
   # Runs as root (dev-vm-project-devN@.service): before VM devN starts,
   # bind-mounts the project and its own VM home folder into /run/dev-vm/devN,
   # which is what that VM gets to see.
+  #
+  # Everything under ${home} is controlled by ${user}, who can start this
+  # without a password, so root must never follow a path there that could be
+  # swapped for a symlink in between checking and using it:
+  #  - files and folders there are read/created as ${user} (asuser), not root;
+  #  - folders are opened first, then checked and mounted through that open
+  #    handle (/proc/self/fd/N), so what was checked is what gets mounted.
   projectHelper = pkgs.writeShellApplication {
     name = "dev-vm-project";
     runtimeInputs = with pkgs; [
       coreutils
       util-linux
       systemd
+      python3
     ];
     text = ''
       action="$1" vm="$2" path="$3"
@@ -419,13 +467,20 @@ let
       for m in "$run/project" "$run/home"; do
         if mountpoint -q "$m"; then umount -l "$m"; fi
       done
-      rm -f "$run/meta/project" "$run/meta/authorized_keys"
+      rm -f "$run/meta/project" "$run/meta/authorized_keys" "$run/meta/authorized_keys.new"
       [ "$action" = remove ] && exit 0
 
       refuse() { echo "dev-vm-project: refusing to share $path: $1" >&2; exit 1; }
-      [ -d "$path" ] && [ ! -L "$path" ] || refuse "not a folder"
-      [ "$(realpath -e "$path")" = "$path" ] || refuse "path goes through a symlink"
-      [ "$(stat -c %u "$path")" = "$(id -u ${user})" ] || refuse "not owned by ${user}"
+      asuser() { setpriv --reuid=${user} --regid=users --init-groups -- "$@"; }
+      uid="$(id -u ${user})"
+      # Open folder $1 on fd $2 ("/." only opens folders: no fifos or devices),
+      # then check that one: its real path is $1 (no symlinks) and ${user} owns it.
+      open_dir() {
+        eval "exec $2<\"\$1/.\"" 2>/dev/null || refuse "$1 is not a folder"
+        [ "$(readlink "/proc/self/fd/$2")" = "$1" ] || refuse "$1 goes through a symlink"
+        [ "$(stat -L -c %u "/proc/self/fd/$2")" = "$uid" ] || refuse "$1 is not owned by ${user}"
+      }
+      case "$path" in /*) ;; *) refuse "not an absolute path" ;; esac
       if [[ "${home}/" == "''${path%/}/"* ]]; then refuse "that would expose your whole home folder"; fi
       case "$path/" in "${home}/."*) refuse "hidden folders in your home (keys, configs) stay private" ;; esac
       # One VM per project: two VMs using the same home folder would clash.
@@ -436,21 +491,23 @@ let
 
       state="${home}/.local/share/dev-vm"
       vmhome="$state/homes/$(systemd-escape --path "$path")"
-      install -d -o ${user} -g users -m 700 "$state/homes" "$vmhome"
+      asuser install -d -m 700 "$state/homes" "$vmhome"
 
-      mount --bind "$path" "$run/project"
-      mount -o remount,bind,nosuid,nodev "$run/project"
-      # Read-only .git (a folder, or a file for worktrees/submodules). Never
-      # through a symlink: that could point anywhere on this computer.
-      g="$run/project/.git"
-      if [ -e "$g" ] && [ ! -L "$g" ]; then
-        mount --bind "$g" "$g"
-        mount -o remount,bind,ro,nosuid,nodev "$g"
-      fi
-      mount --bind "$vmhome" "$run/home"
-      mount -o remount,bind,nosuid,nodev "$run/home"
+      open_dir "$path" 3
+      open_dir "$vmhome" 4
+      # -c: mount the open folder itself, don't turn the fd back into a path.
+      mount -c --bind -o nosuid,nodev /proc/self/fd/3 "$run/project"
+      mount -c --bind -o nosuid,nodev /proc/self/fd/4 "$run/home"
+      # Read-only .git, never through a symlink (that could point anywhere).
+      exec 5<"$run/project/."
+      python3 -I ${roGit} 5
+      exec 3<&- 4<&- 5<&-
+
       printf '%s\n' "$path" >"$run/meta/project"
-      install -m 644 "$state/id_ed25519.pub" "$run/meta/authorized_keys"
+      # Read the key as ${user}: as root, a symlink there could leak any file.
+      asuser cat "$state/id_ed25519.pub" >"$run/meta/authorized_keys.new"
+      chmod 644 "$run/meta/authorized_keys.new"
+      mv -f "$run/meta/authorized_keys.new" "$run/meta/authorized_keys"
     '';
   };
 
