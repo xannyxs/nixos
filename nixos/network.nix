@@ -14,16 +14,17 @@
     firewall = {
       enable = true;
       allowPing = false;
-      allowedUDPPorts = [
-        9998
-      ];
-      allowedTCPPorts = [
-        5500
-        9998
-      ];
 
       # checkReversePath = false;
-      trustedInterfaces = [ "virbr0" ];
+      # libvirt VMs (virbr0) may only use the host's DHCP and DNS (dnsmasq),
+      # not every service running on it.
+      interfaces.virbr0 = {
+        allowedUDPPorts = [
+          53
+          67
+        ];
+        allowedTCPPorts = [ 53 ];
+      };
       # trustedInterfaces = [ config.services.tailscale.interfaceName ];
       # allowedUDPPorts = [ config.services.tailscale.port ];
     };
@@ -45,6 +46,8 @@
   services.avahi = {
     enable = true;
     nssmdns4 = true;
-    openFirewall = true;
+    # Don't answer mDNS on every network; don't advertise this laptop.
+    openFirewall = false;
+    publish.enable = false;
   };
 }

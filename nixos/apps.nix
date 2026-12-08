@@ -26,7 +26,7 @@
         WINEDLLOVERRIDES = "dinput8,dxgi,dsound=n,b";
         DRI_PRIME = "1";
       };
-      extraArgs = "-no-cef-sandbox -cef-disable-gpu";
+      extraArgs = "-cef-disable-gpu";
     };
   };
 
