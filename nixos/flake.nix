@@ -43,7 +43,7 @@
 
       formatter.${system} = pkgs.nixfmt-tree;
 
-      # Dev shell with the same tools as the `agent` sandbox (dev-tools.nix).
+      # Dev shell with the same tools as the dev VMs (dev-tools.nix).
       # From anywhere:  nix develop github:xannyxs/nixos?dir=nixos
       devShells = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
         system:

@@ -1,5 +1,5 @@
 # Development tools, used in two places:
-#   - the `agent` sandbox (sandbox.nix)
+#   - the dev VMs (dev-vm.nix)
 #   - the dev shell in flake.nix, usable from any repo or server:
 #       nix develop github:xannyxs/nixos?dir=nixos
 # Add a tool here and both get it.

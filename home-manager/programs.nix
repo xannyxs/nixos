@@ -95,7 +95,6 @@
     rustdesk-flutter
 
     davinci-resolve-studio
-    brave
   ];
 
   programs.mpv = {

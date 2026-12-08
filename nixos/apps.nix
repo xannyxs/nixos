@@ -1,4 +1,4 @@
-# Programs: java, games, virtual machines and docker.
+# Programs: java, games, virtual machines and containers (podman).
 { pkgs, ... }:
 
 {
@@ -30,7 +30,7 @@
     };
   };
 
-  # ── Virtual machines and docker ─────────────────────────────
+  # ── Virtual machines and containers ─────────────────────────
   programs.virt-manager.enable = true;
   boot.extraModprobeConfig = "options kvm_amd nested=1";
 
@@ -43,9 +43,12 @@
         swtpm.enable = true;
       };
     };
-    docker = {
+    # Rootless containers: no root daemon and no "docker" group (which would
+    # be root without a password). `docker` is an alias for `podman`.
+    podman = {
       enable = true;
-      enableOnBoot = true;
+      dockerCompat = true;
+      defaultNetwork.settings.dns_enabled = true; # containers find each other by name
     };
     spiceUSBRedirection.enable = true;
   };
@@ -68,8 +71,7 @@
     spice-protocol
     spice-vdagent
 
-    # Docker
-    docker-compose
-    docker-client
+    # Containers
+    podman-compose
   ];
 }

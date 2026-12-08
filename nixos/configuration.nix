@@ -5,9 +5,8 @@
 #   security.nix      sudo, apparmor, kernel hardening, firejail
 #   network.nix       wifi, tailscale, firewall, printing
 #   desktop.nix       XFCE, login screen, fonts, screen colour, st terminal
-#   apps.nix          java, steam/games, VMs and docker
+#   apps.nix          java, steam/games, VMs and containers (podman)
 #   ai.nix            local LLMs (llama-swap) and text-to-speech
-#   sandbox.nix       sandbox for AI coding agents (command: agent)
 #   dev-vm.nix        isolated dev VM, feels local (command: dev)
 #   my-packages.nix   packages I build myself (not in nixpkgs)
 { inputs, pkgs, ... }:
@@ -24,7 +23,6 @@
     ./desktop.nix
     ./apps.nix
     ./ai.nix
-    ./sandbox.nix
     ./dev-vm.nix
   ];
 
@@ -72,7 +70,6 @@
       "video"
       "audio"
       "tss"
-      "docker"
       "usb"
       "kvm"
       "libvirtd"

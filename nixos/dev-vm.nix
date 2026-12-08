@@ -21,6 +21,9 @@
 # keys, browser, local services on this computer (localhost), your LAN or
 # tailscale. It can reach the internet. Inside, you are a normal user without
 # sudo. Note: while a VM runs, programs in it can read your clipboard.
+# The project's .git is read-only in the VM: otherwise the VM could plant git
+# hooks or config (core.fsmonitor, core.pager, ...) that run on this computer
+# the next time you use git there. Commit from this computer, not the VM.
 #
 # Use (from a project folder; not your home folder or hidden folders in it):
 #   dev             open a shell in this project's VM, in this folder
@@ -437,6 +440,13 @@ let
 
       mount --bind "$path" "$run/project"
       mount -o remount,bind,nosuid,nodev "$run/project"
+      # Read-only .git (a folder, or a file for worktrees/submodules). Never
+      # through a symlink: that could point anywhere on this computer.
+      g="$run/project/.git"
+      if [ -e "$g" ] && [ ! -L "$g" ]; then
+        mount --bind "$g" "$g"
+        mount -o remount,bind,ro,nosuid,nodev "$g"
+      fi
       mount --bind "$vmhome" "$run/home"
       mount -o remount,bind,nosuid,nodev "$run/home"
       printf '%s\n' "$path" >"$run/meta/project"
@@ -545,7 +555,7 @@ let
             *) exit 0 ;;
           esac
           mkdir -p "$p"
-          mount --bind /project "$p"
+          mount --rbind /project "$p" # rbind: keep .git read-only there too
         '';
       };
 
