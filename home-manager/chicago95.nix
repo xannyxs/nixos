@@ -1,4 +1,5 @@
 { pkgs, lib, ... }:
+
 let
   chicago95 = pkgs.stdenv.mkDerivation {
     pname = "Chicago95";
@@ -7,7 +8,7 @@ let
       owner = "grassmunk";
       repo = "Chicago95";
       rev = "master";
-      sha256 = "sha256-e0X+rclCM8RCHRllvC/CBizM829dYFNByDGCsU86FqQ=";
+      sha256 = "sha256-8d9wrgoUwKvlEUJXF8E8tP0iNJlkWjbO4E5X0ZViZ8Y=";
     };
     installPhase = ''
       mkdir -p $out/share/themes
@@ -18,15 +19,8 @@ let
       cp -r Icons/* $out/share/icons/
       cp -r Cursors/* $out/share/icons/
 
-      if [ -d "Extras/Sounds/Chicago95" ]; then
-        cp -r Extras/Sounds/Chicago95/* $out/share/sounds/Chicago95/ || true
-      fi
-      if [ -d "sounds/Chicago95" ]; then
-        cp -r sounds/Chicago95/* $out/share/sounds/Chicago95/ || true
-      fi
-      if [ -d "Sounds" ]; then
-        cp -r Sounds/* $out/share/sounds/Chicago95/ || true
-      fi
+      cp -r sounds/Chicago95 $out/share/sounds/
+      cp "Extras/Microsoft Windows 95 Startup Sound.ogg" $out/share/sounds/Chicago95/startup.ogg
 
       find $out -type l | while read link; do
         target=$(readlink -f "$link")

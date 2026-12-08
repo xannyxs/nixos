@@ -4,25 +4,16 @@
     enable = true;
     settings = {
       git = {
-        pagers = [
+        diffRenderers = [
           {
             colorArg = "always";
-            pager = "delta --color-only --dark --paging=never";
+            command = "delta --color-only --dark --paging=never";
           }
         ];
+        log.showGraph = "always";
       };
-
-      git.log = {
-        showGraph = "always";
-      };
-
-      gui = {
-        nerdFontsVersion = "3";
-      };
-
-      os = {
-        editPreset = "nvim";
-      };
+      gui.nerdFontsVersion = "3";
+      os.editPreset = "nvim";
     };
   };
 }

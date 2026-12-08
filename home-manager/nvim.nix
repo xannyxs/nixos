@@ -14,8 +14,6 @@
     # LSP
     nixfmt
     rustywind
-    kotlin-language-server
-    ktlint
     nil
 
     php84Packages.composer

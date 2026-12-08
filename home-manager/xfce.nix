@@ -4,7 +4,7 @@
   xfconf.settings = {
     xfce4-keyboard-shortcuts = {
       # Commands shortcuts
-      "commands/custom/<Super>t" = "kitty";
+      "commands/custom/<Super>t" = "st";
       "commands/custom/<Super>e" = "thunar";
       "commands/custom/<Super>l" = "xflock4";
       "commands/custom/<Super>space" = "xfce4-appfinder";
@@ -18,22 +18,22 @@
       "xfwm4/custom/<Shift><Super>Enter" = "full_screen";
     };
 
+    xfce4-preferred-applications = {
+      "TerminalEmulator/Name" = "st";
+      "TerminalEmulator/Command" = "st";
+    };
+
+    xsettings = {
+      "Net/SoundThemeName" = "Chicago95";
+      "Net/EnableEventSounds" = true;
+      "Net/EnableInputFeedbackSounds" = true;
+      "Gtk/Modules" = "canberra-gtk-module";
+    };
+
     xfwm4 = {
       "general/button_layout" = "O|C";
       "general/title_font" = "Berkeley Mono Ultra-Bold 11";
       "general/title_alignment" = "left";
-    };
-  };
-
-  xfconf.settings = {
-    xfce4-terminal-preferences = {
-      "DropdownStatusIcon" = false;
-      "MiscDefaultTerminal" = true;
-    };
-
-    xfce4-preferred-applications = {
-      "TerminalEmulator/Name" = "st";
-      "TerminalEmulator/Command" = "st";
     };
   };
 }

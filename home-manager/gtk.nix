@@ -22,6 +22,15 @@ in
     };
   };
 
+  xdg.configFile."autostart/chicago95-startup.desktop".text = ''
+    [Desktop Entry]
+    Type=Application
+    Name=Chicago95 startup sound
+    Exec=${pkgs.pulseaudio}/bin/paplay ${chicago95.chicago95}/share/sounds/Chicago95/startup.ogg
+    NoDisplay=true
+    Terminal=false
+  '';
+
   xdg.configFile."gtk-3.0/settings.ini".force = true;
   xdg.configFile."gtk-3.0/settings.ini".text = ''
     [Settings]

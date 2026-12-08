@@ -6,7 +6,6 @@
 
 {
   imports = [
-    # ./xsession.nix
     ./git.nix
     ./lazygit.nix
     ./nvim.nix
@@ -15,10 +14,28 @@
     ./programs.nix
     ./xfce.nix
     ./gtk.nix
-    ./zed.nix
   ];
 
   nixpkgs.config.allowUnfree = true;
+
+  # TODO: remove once nixpkgs fixes it. pyopenjtalk-plus test expects the
+  # pre-3.14 CPython TypeError wording; breaks piper-tts -> calibre.
+  nixpkgs.overlays = [
+    (final: prev: {
+      # calibre's test_speech_dispatcher fails: speechd module missing on 3.14
+      calibre = prev.calibre.overrideAttrs (_: {
+        doCheck = false;
+        doInstallCheck = false;
+      });
+      pythonPackagesExtensions = prev.pythonPackagesExtensions ++ [
+        (pyfinal: pyprev: {
+          pyopenjtalk-plus = pyprev.pyopenjtalk-plus.overridePythonAttrs (_: {
+            doCheck = false;
+          });
+        })
+      ];
+    })
+  ];
 
   fonts.fontconfig = {
     enable = true;
@@ -26,11 +43,6 @@
       monospace = [ "Berkeley Mono" ];
     };
   };
-
-  # catppuccin = {
-  #   flavor = "macchiato";
-  #   accent = "lavender";
-  # };
 
   home = {
     username = "${userConfig.name}";
@@ -45,14 +57,13 @@
       delta
       sbctl
       figlet
-      oh-my-zsh
       zsh
 
+      wget
+      curl
+      zip
+      unzip
       fastfetch
-
-      # Kotlin
-      kotlin
-      maven
 
       # C / C++
       gcc
@@ -61,19 +72,14 @@
       nasm
 
       # Python
+      python3
       pipenv
 
-      # PHP
-      php
-      intelephense
-      php84Packages.php-cs-fixer
-
-      nodejs_22
-      yarn
+      nodejs_24
       typescript
 
       # Programs
-      onlyoffice-desktopeditors
+      libreoffice
       wireshark
       ffmpeg
     ];
