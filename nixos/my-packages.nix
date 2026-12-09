@@ -37,7 +37,7 @@ final: prev: {
           owner = "ggml-org";
           repo = "llama.cpp";
           tag = "b${version}";
-          hash = "sha256-FyYORoMQ3LU5d3kTJrjUAsp7RWsj24EcN/RP+4w08P4=";
+          hash = "sha256-5TLTU8D/EYyMUEWruaer2Uqir88LseLhJ4QbH+y5+kQ=";
           leaveDotGit = true;
           postFetch = ''
             git -C "$out" rev-parse --short HEAD > $out/COMMIT

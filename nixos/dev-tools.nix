@@ -8,6 +8,7 @@ pkgs: with pkgs; [
 
   # General
   git
+  lazygit
   ripgrep
   fd
   curl
